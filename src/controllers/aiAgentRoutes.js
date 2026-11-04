@@ -30,6 +30,7 @@ router.post("/chat", requireAuth, requireAdmin, async (req, res) => {
       negocioId:   req.user.negocio_id,
       warehouseId: req.user.warehouse_id || null,
       userName:    req.user.name || null,
+      userId:      req.user.id || null,
     };
     const result = await svc.chat(messages, ctx);
     return res.json(result);

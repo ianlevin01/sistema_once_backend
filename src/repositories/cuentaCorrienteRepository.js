@@ -1,4 +1,5 @@
 import pool from "../database/db.js";
+import { registrarMovimiento } from "./cajaMovimientoRepository.js";
 
 // ─────────────────────────────────────────────────────────────
 // Helpers de conversión
@@ -301,11 +302,12 @@ export default class CuentaCorrienteRepository {
       const tipoCC = esDebe ? "debito" : "pago";
       const saldoDelta = esDebe ? montoEnCuenta : -montoEnCuenta;
 
-      await client.query(
+      const movRes = await client.query(
         `INSERT INTO cc_movimientos
            (cuenta_corriente_id, tipo, concepto, monto, metodo_pago,
             divisa_cuenta, divisa_cobro, monto_original, cotizacion_usada, warehouse_id, user_id, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, COALESCE(($12::date)::timestamp + interval '3 hours', NOW()))`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, COALESCE(($12::date)::timestamp + interval '3 hours', NOW()))
+         RETURNING id, created_at`,
         [
           cuenta.id,
           tipoCC,
@@ -321,6 +323,8 @@ export default class CuentaCorrienteRepository {
           fecha || null,
         ]
       );
+      const movId = movRes.rows[0].id;
+      const movFecha = movRes.rows[0].created_at;
 
       await client.query(
         `UPDATE cuentas_corrientes
@@ -336,6 +340,13 @@ export default class CuentaCorrienteRepository {
            VALUES ('ingreso', $1, $2, $3, $4, $5, $6)`,
           [metodo_pago, montoARS, cuenta.id, negocio_id_resolved, warehouse_id || null, user_id || null]
         );
+
+        // Caja del usuario: entra la plata cobrada, en la divisa en la que se cobró.
+        await registrarMovimiento(client, {
+          userId: user_id, negocioId: negocio_id_resolved, tipo: "ingreso", categoria: "cobranza",
+          metodo: metodo_pago, divisa: divisaCobro, monto, fecha: movFecha,
+          origenTipo: "cc_movimiento", origenId: movId,
+        });
       }
 
       await client.query("COMMIT");

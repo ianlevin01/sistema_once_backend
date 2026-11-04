@@ -2,6 +2,7 @@ import { Router } from "express";
 import ProveedorRepository from "../repositories/proveedorRepository.js";
 import pool from "../database/db.js";
 import { requireAuth } from "./authRoutes.js";
+import { sincronizarPagoCC, borrarPorOrigen } from "../repositories/cajaMovimientoRepository.js";
 
 const router = Router();
 const repo   = new ProveedorRepository();
@@ -111,11 +112,12 @@ router.post("/:id/pago", requireAuth, async (req, res) => {
       cotizacion_manual: cotizacion_manual ? Number(cotizacion_manual) : null,
       negocio_id:        req.user.negocio_id,
       warehouse_id:      req.user.warehouse_id || null,
+      user_id:           req.user.id,
     });
     return res.status(200).json(result);
   } catch (err) {
     console.error("POST /proveedores/:id/pago:", err);
-    return res.status(400).json({ message: err.message || "Error interno" });
+    return res.status(err.status || 400).json({ message: err.message || "Error interno" });
   }
 });
 
@@ -135,10 +137,12 @@ router.post("/:id/cobranza", requireAuth, async (req, res) => {
       negocio_id:        req.user.negocio_id,
       fecha:             fecha || null,
       tipo_mov:          tipo_mov || "debe",
+      user_id:           req.user.id,
     });
     return res.status(200).json(result);
   } catch (err) {
     console.error("POST /proveedores/:id/cobranza:", err);
+    if (err.status) return res.status(err.status).json({ message: err.message });
     return res.status(500).json({ message: "Error interno" });
   }
 });
@@ -190,6 +194,13 @@ router.put("/movimientos/:movId", requireAuth, async (req, res) => {
       );
     }
 
+    // Mantiene al día el movimiento de caja de este pago (monto, medio, fecha).
+    await sincronizarPagoCC(client, "cc_movimiento_prov", movId, {
+      ratio:  (montoAnterior !== 0 && montoNuevo !== montoAnterior) ? montoNuevo / montoAnterior : null,
+      metodo: metodo_pago,
+      fecha:  fecha ? `${fecha} 12:00:00-03` : null,
+    });
+
     await client.query("COMMIT");
 
     const ccRes = await client.query(
@@ -230,6 +241,7 @@ router.delete("/movimientos/:movId", requireAuth, async (req, res) => {
       [saldoDelta, mov.cc_id]
     );
     await client.query(`DELETE FROM cc_movimientos_prov WHERE id = $1`, [movId]);
+    await borrarPorOrigen(client, "cc_movimiento_prov", movId);
 
     await client.query("COMMIT");
     return res.status(200).json({ message: "Eliminado" });

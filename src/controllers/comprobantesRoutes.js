@@ -41,7 +41,7 @@ router.post("/", requireAuth, async (req, res) => {
     return res.status(201).json(result);
   } catch (err) {
     console.error("Error POST /comprobantes:", err);
-    return res.status(500).json({ message: err.message || "Error interno" });
+    return res.status(err.status || 500).json({ message: err.message || "Error interno" });
   }
 });
 

@@ -323,7 +323,7 @@ const ALL_TOOLS = [
         required: ["customer_id", "monto", "tipo_mov", "divisa_cobro", "confirmado"],
       },
     },
-    async execute({ customer_id, monto, tipo_mov, divisa_cobro, metodo_pago, cotizacion_manual, concepto, confirmado }, { negocioId, warehouseId }) {
+    async execute({ customer_id, monto, tipo_mov, divisa_cobro, metodo_pago, cotizacion_manual, concepto, confirmado }, { negocioId, warehouseId, userId }) {
       if (Number(monto) <= 0) return { error: "El monto debe ser mayor a 0." };
       if (tipo_mov !== "haber" && tipo_mov !== "debe") return { error: "tipo_mov debe ser 'haber' o 'debe'." };
       if (tipo_mov === "haber" && !metodo_pago) {
@@ -370,6 +370,7 @@ const ALL_TOOLS = [
         cotizacion_manual: cotizacion_manual ? Number(cotizacion_manual) : null,
         negocio_id:        negocioId,
         warehouse_id:      warehouseId || null,
+        user_id:           userId || null,
         tipo_mov,
       });
 

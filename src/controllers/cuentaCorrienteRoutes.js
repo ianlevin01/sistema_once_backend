@@ -3,6 +3,7 @@ import pool from "../database/db.js";
 import CuentaCorrienteService from "../services/cuentaCorrienteService.js";
 import { requireAuth } from "./authRoutes.js";
 import bcrypt from "bcrypt";
+import { sincronizarPagoCC, borrarPorOrigen } from "../repositories/cajaMovimientoRepository.js";
 
 const router = Router();
 const svc = new CuentaCorrienteService();
@@ -85,6 +86,7 @@ router.post("/cliente/:customerId/cobranza", requireAuth, async (req, res) => {
     return res.status(200).json(result);
   } catch (err) {
     console.error("Error en POST /cuenta-corriente/cliente/:id/cobranza:", err);
+    if (err.status) return res.status(err.status).json({ message: err.message });
     return res.status(500).json({ message: "Error interno" });
   }
 });
@@ -170,6 +172,13 @@ router.put("/movimientos/:movId", requireAuth, async (req, res) => {
       );
     }
 
+    // Mantiene al día el movimiento de caja de esta cobranza (monto, medio, fecha).
+    await sincronizarPagoCC(client, "cc_movimiento", movId, {
+      ratio:  (mov.tipo === "pago" && montoAnterior !== 0 && montoNuevo !== montoAnterior) ? montoNuevo / montoAnterior : null,
+      metodo: metodo_pago,
+      fecha:  fecha ? `${fecha} 12:00:00-03` : null,
+    });
+
     await client.query("COMMIT");
 
     const ccRes = await client.query(
@@ -245,6 +254,7 @@ router.delete("/movimientos/:movId", requireAuth, async (req, res) => {
         [saldoDelta, mov.cc_id]
       );
     }
+    await borrarPorOrigen(client, "cc_movimiento", movId);
     await client.query(`DELETE FROM cc_movimientos WHERE id = $1`, [movId]);
 
     await client.query("COMMIT");

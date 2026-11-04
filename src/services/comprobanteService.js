@@ -6,6 +6,7 @@ import PaymentRepository from "../repositories/paymentRepository.js";
 import CuentaCorrienteRepository from "../repositories/cuentaCorrienteRepository.js";
 import ProveedorRepository from "../repositories/proveedorRepository.js";
 import S3Service from "./S3Service.js";
+import { generaMovimientoDeCaja, cajaDelUsuario, sincronizarComprobante } from "../repositories/cajaMovimientoRepository.js";
 
 export default class ComprobanteService {
   orderRepo     = new OrderRepository();
@@ -50,6 +51,10 @@ export default class ComprobanteService {
           }
         }
       }
+
+      // Todo comprobante que mueve plata se registra en la caja del usuario:
+      // sin caja asignada no se puede crear.
+      if (generaMovimientoDeCaja(tipoFinal)) await cajaDelUsuario(client, data.user_id);
 
       const esReposicion   = tipoFinal === "Reposicion";
       const esDevolucion   = tipoFinal === "Devolucion";
@@ -455,6 +460,8 @@ export default class ComprobanteService {
           ]
         );
       }
+
+      await sincronizarComprobante(client, orderRow.id, { userId: data.user_id, crear: true });
 
       await client.query("COMMIT");
 
@@ -993,6 +1000,8 @@ export default class ComprobanteService {
         );
       }
 
+      await sincronizarComprobante(client, id);
+
       await client.query("COMMIT");
       return this.orderRepo.getById(id);
     } catch (err) {
@@ -1153,6 +1162,8 @@ export default class ComprobanteService {
          WHERE id = $1`,
         [id, audit.deleted_by_user_id || null, audit.deleted_by_name || null]
       );
+
+      await sincronizarComprobante(client, id);
 
       await client.query("COMMIT");
     } catch (err) {

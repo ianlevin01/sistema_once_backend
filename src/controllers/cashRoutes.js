@@ -13,8 +13,14 @@ router.post("/", requireAuth, async (req, res) => {
     return res.status(400).json({ message: "Datos incompletos" });
   }
 
-  const result = await svc.create(req.body, req.user.warehouse_id, req.user.negocio_id, req.user.id);
-  return res.status(201).json(result);
+  try {
+    const result = await svc.create(req.body, req.user.warehouse_id, req.user.negocio_id, req.user.id);
+    return res.status(201).json(result);
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ message: err.message });
+    console.error("Error POST /cash:", err);
+    return res.status(500).json({ message: "Error interno" });
+  }
 });
 
 // Listar

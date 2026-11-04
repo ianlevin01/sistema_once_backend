@@ -1,4 +1,5 @@
 import pool from "../database/db.js";
+import { registrarMovimiento } from "./cajaMovimientoRepository.js";
 
 // ─────────────────────────────────────────────────────────────
 // Helper: obtiene cotización del dólar desde price_config
@@ -204,7 +205,7 @@ export default class ProveedorRepository {
   }
 
   // ── Registrar pago al proveedor (le pagamos lo que le debemos) ─
-  async registrarPago(proveedorId, { monto, concepto, metodo_pago, divisa_cobro, cotizacion_manual, negocio_id, warehouse_id }) {
+  async registrarPago(proveedorId, { monto, concepto, metodo_pago, divisa_cobro, cotizacion_manual, negocio_id, warehouse_id, user_id }) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -231,11 +232,12 @@ export default class ProveedorRepository {
         [montoEnCuenta, cc.id]
       );
 
-      await client.query(
+      const movRes = await client.query(
         `INSERT INTO cc_movimientos_prov
            (cuenta_corriente_id, tipo, concepto, monto, metodo_pago,
             divisa_cuenta, divisa_cobro, monto_original, cotizacion_usada)
-         VALUES ($1,'debito',$2,$3,$4,$5,$6,$7,$8)`,
+         VALUES ($1,'debito',$2,$3,$4,$5,$6,$7,$8)
+         RETURNING id, created_at`,
         [
           cc.id,
           concepto || "Pago a proveedor",
@@ -256,6 +258,13 @@ export default class ProveedorRepository {
         [metodo_pago || "Efectivo", montoARS, cc.id, negocio_id, warehouse_id || null]
       );
 
+      // Caja del usuario: sale la plata pagada, en la divisa en la que se pagó.
+      await registrarMovimiento(client, {
+        userId: user_id, negocioId: negocio_id, tipo: "egreso", categoria: "pago_proveedor",
+        metodo: metodo_pago, divisa: divisaCobro, monto, fecha: movRes.rows[0].created_at,
+        origenTipo: "cc_movimiento_prov", origenId: movRes.rows[0].id,
+      });
+
       await client.query("COMMIT");
       return { ok: true };
     } catch (err) {
@@ -269,7 +278,7 @@ export default class ProveedorRepository {
   // ── Registrar movimiento manual proveedor ─────────────────────
   // tipo_mov: "debe" (default) = reduce deuda del negocio → saldo baja
   //           "haber"          = aumenta deuda del negocio → saldo sube
-  async registrarCobranza(proveedorId, { monto, concepto, metodo_pago, divisa_cobro, cotizacion_manual, negocio_id, fecha, tipo_mov = "debe" }) {
+  async registrarCobranza(proveedorId, { monto, concepto, metodo_pago, divisa_cobro, cotizacion_manual, negocio_id, fecha, tipo_mov = "debe", user_id }) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -294,11 +303,12 @@ export default class ProveedorRepository {
         [saldoDelta, cc.id]
       );
 
-      await client.query(
+      const movRes = await client.query(
         `INSERT INTO cc_movimientos_prov
            (cuenta_corriente_id, tipo, concepto, monto, metodo_pago,
             divisa_cuenta, divisa_cobro, monto_original, cotizacion_usada, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, COALESCE(($10::date)::timestamp + interval '3 hours', NOW()))`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, COALESCE(($10::date)::timestamp + interval '3 hours', NOW()))
+         RETURNING id, created_at`,
         [
           cc.id,
           esDebe ? "debito" : "pago",
@@ -312,6 +322,15 @@ export default class ProveedorRepository {
           fecha || null,
         ]
       );
+
+      // Un "debe" es un pago al proveedor: sale de la caja del usuario.
+      if (esDebe) {
+        await registrarMovimiento(client, {
+          userId: user_id, negocioId: negocio_id, tipo: "egreso", categoria: "pago_proveedor",
+          metodo: metodo_pago, divisa: divisaCobro, monto, fecha: movRes.rows[0].created_at,
+          origenTipo: "cc_movimiento_prov", origenId: movRes.rows[0].id,
+        });
+      }
 
       await client.query("COMMIT");
       return { ok: true };
