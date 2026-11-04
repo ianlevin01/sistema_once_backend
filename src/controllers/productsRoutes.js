@@ -338,9 +338,9 @@ router.get("/", resolveNegocio, async (req, res) => {
     }
   }
 
-  const { limit = 30, offset = 0, category_id, sort = "default", max_price } = req.query;
+  const { limit = 30, offset = 0, category_id, sort = "default", max_price, include_inactive } = req.query;
   const maxPrice = max_price ? Number(max_price) : null;
-  const result = await svc.getPaginated(limit, offset, category_id ?? null, sort, req.user.negocio_id, maxPrice);
+  const result = await svc.getPaginated(limit, offset, category_id ?? null, sort, req.user.negocio_id, maxPrice, include_inactive === "true");
   return res.json(result);
 });
 

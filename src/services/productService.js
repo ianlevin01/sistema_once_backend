@@ -159,14 +159,14 @@ export default class ProductService {
     return this.repo.createCategory(name, parentId, negocioId);
   }
 
-  async getPaginated(limit = 30, offset = 0, categoryId = null, sort = "default", negocioId, maxPrice = null) {
+  async getPaginated(limit = 30, offset = 0, categoryId = null, sort = "default", negocioId, maxPrice = null, includeInactive = false) {
     const config     = await getPriceConfig(negocioId);
     const cotizacion = Number(config.cotizacion_dolar || 0);
     const globalPct1 = Number(config.pct_1 || 0);
 
     const products = await this.repo.getPaginated(
       limit, offset, categoryId, sort, negocioId,
-      maxPrice, cotizacion, globalPct1,
+      maxPrice, cotizacion, globalPct1, includeInactive,
     );
 
     return Promise.all(

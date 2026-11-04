@@ -63,7 +63,7 @@ export default class ProductRepository {
     return res.rows;
   }
 
-  async getPaginated(limit = 30, offset = 0, categoryId = null, sort = "default", negocioId, maxPrice = null, cotizacion = null, globalPct1 = null) {
+  async getPaginated(limit = 30, offset = 0, categoryId = null, sort = "default", negocioId, maxPrice = null, cotizacion = null, globalPct1 = null, includeInactive = false) {
     let orderClause;
     if (sort === "price_asc" || sort === "price_desc") {
       const dir = sort === "price_asc" ? "ASC" : "DESC";
@@ -81,6 +81,7 @@ export default class ProductRepository {
       maxPrice   ?? null,
       cotizacion ?? null,
       globalPct1 ?? null,
+      includeInactive === true,
     ];
 
     const res = await pool.query(`
@@ -119,7 +120,7 @@ export default class ProductRepository {
         LEFT JOIN product_price_overrides ppo ON ppo.product_id = p.id
         WHERE p.negocio_id = $3
           AND p.deleted_at IS NULL
-          AND p.active = true
+          AND ($8::boolean OR p.active = true)
           AND ($4::uuid IS NULL OR p.category_id = $4::uuid)
           AND ($5::numeric IS NULL OR p.costo_usd IS NULL
                OR p.costo_usd * $6::numeric * (1 + COALESCE(ppo.pct_1, $7::numeric) / 100.0) <= $5::numeric)
