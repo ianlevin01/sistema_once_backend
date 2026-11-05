@@ -174,7 +174,7 @@ router.put("/movimientos/:movId", requireAuth, async (req, res) => {
 
     // Mantiene al día el movimiento de caja de esta cobranza (monto, medio, fecha).
     await sincronizarPagoCC(client, "cc_movimiento", movId, {
-      ratio:  (mov.tipo === "pago" && montoAnterior !== 0 && montoNuevo !== montoAnterior) ? montoNuevo / montoAnterior : null,
+      ratio:  (montoAnterior !== 0 && montoNuevo !== montoAnterior) ? montoNuevo / montoAnterior : null,
       metodo: metodo_pago,
       fecha:  fecha ? `${fecha} 12:00:00-03` : null,
     });

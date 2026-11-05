@@ -347,6 +347,13 @@ export default class CuentaCorrienteRepository {
           metodo: metodo_pago, divisa: divisaCobro, monto, fecha: movFecha,
           origenTipo: "cc_movimiento", origenId: movId,
         });
+      } else if (metodo_pago) {
+        // "Debe" con medio de pago = le pagamos nosotros al cliente: sale de la caja.
+        await registrarMovimiento(client, {
+          userId: user_id, negocioId: negocio_id_resolved, tipo: "egreso", categoria: "pago_cliente",
+          metodo: metodo_pago, divisa: divisaCobro, monto, fecha: movFecha,
+          origenTipo: "cc_movimiento", origenId: movId,
+        });
       }
 
       await client.query("COMMIT");

@@ -324,9 +324,11 @@ export default class ProveedorRepository {
       );
 
       // Un "debe" es un pago al proveedor: sale de la caja del usuario.
-      if (esDebe) {
+      // Un "haber" con medio de pago es plata que nos devuelve/paga el proveedor: entra a la caja.
+      if (esDebe || metodo_pago) {
         await registrarMovimiento(client, {
-          userId: user_id, negocioId: negocio_id, tipo: "egreso", categoria: "pago_proveedor",
+          userId: user_id, negocioId: negocio_id,
+          tipo: esDebe ? "egreso" : "ingreso", categoria: esDebe ? "pago_proveedor" : "cobro_proveedor",
           metodo: metodo_pago, divisa: divisaCobro, monto, fecha: movRes.rows[0].created_at,
           origenTipo: "cc_movimiento_prov", origenId: movRes.rows[0].id,
         });
