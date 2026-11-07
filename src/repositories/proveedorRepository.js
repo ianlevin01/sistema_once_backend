@@ -307,7 +307,9 @@ export default class ProveedorRepository {
         `INSERT INTO cc_movimientos_prov
            (cuenta_corriente_id, tipo, concepto, monto, metodo_pago,
             divisa_cuenta, divisa_cobro, monto_original, cotizacion_usada, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, COALESCE(($10::date)::timestamp + interval '3 hours', NOW()))
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
+           CASE WHEN $10::date IS NULL OR $10::date = (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+                THEN NOW() ELSE ($10::date)::timestamp + interval '3 hours' END)
          RETURNING id, created_at`,
         [
           cc.id,

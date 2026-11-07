@@ -306,7 +306,9 @@ export default class CuentaCorrienteRepository {
         `INSERT INTO cc_movimientos
            (cuenta_corriente_id, tipo, concepto, monto, metodo_pago,
             divisa_cuenta, divisa_cobro, monto_original, cotizacion_usada, warehouse_id, user_id, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, COALESCE(($12::date)::timestamp + interval '3 hours', NOW()))
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
+           CASE WHEN $12::date IS NULL OR $12::date = (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+                THEN NOW() ELSE ($12::date)::timestamp + interval '3 hours' END)
          RETURNING id, created_at`,
         [
           cuenta.id,
