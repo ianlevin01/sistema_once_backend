@@ -64,7 +64,8 @@ export async function borrarPorOrigen(db, origenTipo, origenId) {
 // si no, solo corrige el que ya exista (los comprobantes anteriores a la caja no tienen).
 export async function sincronizarComprobante(db, orderId, { userId = null, crear = false } = {}) {
   const { rows } = await db.query(
-    `SELECT o.id, o.tipo, o.total, o.divisa, o.negocio_id, o.created_at, o.deleted_at,
+    `SELECT o.id, o.tipo, o.total, o.divisa, o.negocio_id, o.deleted_at,
+            (o.created_at AT TIME ZONE 'America/Argentina/Buenos_Aires') AS creado,
             (SELECT method FROM payments WHERE order_id = o.id LIMIT 1) AS metodo
      FROM orders o WHERE o.id = $1`,
     [orderId]
@@ -92,7 +93,7 @@ export async function sincronizarComprobante(db, orderId, { userId = null, crear
   } else if (crear) {
     await registrarMovimiento(db, {
       userId, negocioId: o.negocio_id, tipo: def.tipo, categoria: def.categoria,
-      metodo: o.metodo, divisa: o.divisa, monto, fecha: o.created_at,
+      metodo: o.metodo, divisa: o.divisa, monto, fecha: o.creado,
       origenTipo: "comprobante", origenId: orderId,
     });
   }

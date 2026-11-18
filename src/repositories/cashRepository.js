@@ -18,7 +18,7 @@ export default class CashRepository {
         userId: mov.user_id, negocioId: mov.negocio_id,
         tipo: mov.type === "ingreso" ? "ingreso" : "egreso",
         categoria: mov.type === "ingreso" ? "entrada_manual" : "salida_manual",
-        metodo: mov.source, divisa: mov.divisa, monto: mov.amount, fecha: row.created_at,
+        metodo: mov.source, divisa: mov.divisa, monto: mov.amount,
         origenTipo: "imputacion", origenId: row.id, descripcion: mov.description,
       });
       await client.query("COMMIT");

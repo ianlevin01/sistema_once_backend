@@ -309,7 +309,7 @@ export default class CuentaCorrienteRepository {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
            CASE WHEN $12::date IS NULL OR $12::date = (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
                 THEN NOW() ELSE ($12::date)::timestamp + interval '3 hours' END)
-         RETURNING id, created_at`,
+         RETURNING id, (created_at AT TIME ZONE 'America/Argentina/Buenos_Aires') AS created_at`,
         [
           cuenta.id,
           tipoCC,

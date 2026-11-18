@@ -237,7 +237,7 @@ export default class ProveedorRepository {
            (cuenta_corriente_id, tipo, concepto, monto, metodo_pago,
             divisa_cuenta, divisa_cobro, monto_original, cotizacion_usada)
          VALUES ($1,'debito',$2,$3,$4,$5,$6,$7,$8)
-         RETURNING id, created_at`,
+         RETURNING id, (created_at AT TIME ZONE 'America/Argentina/Buenos_Aires') AS created_at`,
         [
           cc.id,
           concepto || "Pago a proveedor",
@@ -310,7 +310,7 @@ export default class ProveedorRepository {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
            CASE WHEN $10::date IS NULL OR $10::date = (NOW() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
                 THEN NOW() ELSE ($10::date)::timestamp + interval '3 hours' END)
-         RETURNING id, created_at`,
+         RETURNING id, (created_at AT TIME ZONE 'America/Argentina/Buenos_Aires') AS created_at`,
         [
           cc.id,
           esDebe ? "debito" : "pago",

@@ -268,8 +268,16 @@ router.get("/:id/movimientos", requireAuth, async (req, res) => {
       if (req.query[col]) { params.push(req.query[col]); where += ` AND m.${col} = $${params.length}`; }
     }
     const { rows } = await pool.query(
-      `SELECT m.*, u.name AS user_name
-       FROM caja_movimientos m LEFT JOIN users u ON u.id = m.user_id
+      `SELECT m.*, u.name AS user_name,
+              COALESCE(cu.name, pr.name) AS contraparte
+       FROM caja_movimientos m
+       LEFT JOIN users u ON u.id = m.user_id
+       LEFT JOIN cc_movimientos ccm ON m.origen_tipo = 'cc_movimiento' AND ccm.id = m.origen_id
+       LEFT JOIN cuentas_corrientes cc ON cc.id = ccm.cuenta_corriente_id
+       LEFT JOIN customers cu ON cu.id = cc.customer_id
+       LEFT JOIN cc_movimientos_prov cpm ON m.origen_tipo = 'cc_movimiento_prov' AND cpm.id = m.origen_id
+       LEFT JOIN cuentas_corrientes_prov ccp ON ccp.id = cpm.cuenta_corriente_id
+       LEFT JOIN proveedores pr ON pr.id = ccp.proveedor_id
        WHERE ${where}
        ORDER BY m.fecha DESC, m.created_at DESC
        LIMIT 2000`,
