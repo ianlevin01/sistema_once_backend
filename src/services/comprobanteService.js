@@ -1336,6 +1336,7 @@ export default class ComprobanteService {
                o.customer_id, o.price_type, c.name AS customer_name,
                pm.method AS payment_method,
                wo.numero AS web_order_numero,
+               wo.sitio_origen AS web_order_sitio,
                w.name AS warehouse_name,
                o.created_by_name, o.edited_by_name,
                o.deleted_at, o.deleted_by_name,

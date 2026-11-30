@@ -100,14 +100,14 @@ export default class WebOrderRepository {
     const db = client || pool;
     const res = await db.query(`
       INSERT INTO web_orders
-        (numero, customer_id, customer_name, customer_email, customer_phone, observaciones, total, color, negocio_id)
+        (numero, customer_id, customer_name, customer_email, customer_phone, observaciones, total, color, negocio_id, sitio_origen)
       VALUES (
         CASE
           WHEN $8::UUID = '00000000-0000-0000-0000-000000000001'::UUID
           THEN nextval('public.web_orders_numero_seq_oncepuntos')
           ELSE NULL
         END,
-        $1, $2, $3, $4, $5, $6, $7, $8::UUID
+        $1, $2, $3, $4, $5, $6, $7, $8::UUID, $9
       )
       RETURNING *
     `, [
@@ -119,6 +119,7 @@ export default class WebOrderRepository {
       data.total          || 0,
       data.color          || 'pending',
       data.negocio_id     || null,
+      data.sitio_origen   || null,
     ]);
     return res.rows[0];
   }

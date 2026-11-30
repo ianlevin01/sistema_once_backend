@@ -4,6 +4,14 @@ import ComprobanteService from "./comprobanteService.js";
 import { sendOrderPreparationEmail, sendOrderReceivedEmail } from "./emailService.js";
 import { importShipping } from "./correoArgentinoService.js";
 
+// Webs desde las que pueden llegar pedidos además de la tienda principal (que queda en NULL).
+// Este endpoint es público: solo se guardan valores de esta lista, cualquier otro se ignora.
+const SITIOS_PERMITIDOS = ["masxmenos"];
+const sitioPermitido = (v) => {
+  const s = String(v || "").trim().toLowerCase();
+  return SITIOS_PERMITIDOS.includes(s) ? s : null;
+};
+
 export default class WebOrderService {
   repo        = new WebOrderRepository();
   comproSvc   = new ComprobanteService();
@@ -158,6 +166,7 @@ export default class WebOrderService {
         total,
         color:          data.color,
         negocio_id:     data.negocio_id || null,
+        sitio_origen:   sitioPermitido(data.sitio_origen),
       }, client);
 
       await this.repo.replaceItems(order.id, data.items || [], client);

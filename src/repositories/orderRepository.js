@@ -93,7 +93,8 @@ export default class OrderRepository {
         pr.name AS supplier_name,
         p.method AS payment_method,
         u.name  AS recipient_user_name,
-        wo.numero AS web_order_numero
+        wo.numero AS web_order_numero,
+        wo.sitio_origen AS web_order_sitio
       FROM orders o
       LEFT JOIN customers  c  ON c.id  = o.customer_id
       LEFT JOIN proveedores pr ON pr.id = o.supplier_id
