@@ -5,6 +5,7 @@ import { requireAuth } from "./authRoutes.js";
 import jwt from "jsonwebtoken";
 import pool from "../database/db.js";
 import XLSX from "xlsx";
+import { conPrecioDeTienda, tiendaDeRequest } from "../services/tiendaPricing.js";
 
 const router = Router();
 const svc = new ProductService();
@@ -46,7 +47,7 @@ router.get("/search", resolveNegocio, async (req, res) => {
   const { name } = req.query;
   const isShop = !req.user.id; // shop uses ?negocio_id= param, ERP uses JWT (has user.id)
   const result = await svc.search(name, req.user.negocio_id, isShop);
-  return res.status(200).json(result);
+  return res.status(200).json(await conPrecioDeTienda(result, await tiendaDeRequest(req)));
 });
 
 // Agregar stock al warehouse del usuario (solo suma, sin reposición)
@@ -300,7 +301,7 @@ router.get("/cart-recommendations", resolveNegocio, async (req, res) => {
   if (ids.length === 0) return res.json([]);
   try {
     const result = await svc.getCartRecommendations(ids, req.user.negocio_id, Number(limit));
-    return res.json(result);
+    return res.json(await conPrecioDeTienda(result, await tiendaDeRequest(req)));
   } catch (err) {
     console.error("Error GET /products/cart-recommendations:", err);
     return res.status(500).json({ message: err.message });
@@ -321,7 +322,7 @@ router.get("/:id/reservas", requireAuth, async (req, res) => {
 router.get("/:id", resolveNegocio, async (req, res) => {
   const result = await svc.getById(req.params.id, req.user.negocio_id);
   if (!result) return res.status(404).json({ message: "Producto no encontrado" });
-  return res.status(200).json(result);
+  return res.status(200).json(await conPrecioDeTienda(result, await tiendaDeRequest(req)));
 });
 
 router.get("/", resolveNegocio, async (req, res) => {
@@ -341,7 +342,7 @@ router.get("/", resolveNegocio, async (req, res) => {
   const { limit = 30, offset = 0, category_id, sort = "default", max_price, include_inactive } = req.query;
   const maxPrice = max_price ? Number(max_price) : null;
   const result = await svc.getPaginated(limit, offset, category_id ?? null, sort, req.user.negocio_id, maxPrice, include_inactive === "true");
-  return res.json(result);
+  return res.json(await conPrecioDeTienda(result, await tiendaDeRequest(req)));
 });
 
 // Crear producto

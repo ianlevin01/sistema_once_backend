@@ -30,6 +30,8 @@ import recordatoriosRoutes     from "./controllers/recordatoriosRoutes.js";
 import whatsappRoutes          from "./controllers/whatsappRoutes.js";
 import productVariantsRoutes   from "./controllers/productVariantsRoutes.js";
 import cajaRoutes              from "./controllers/cajaRoutes.js";
+import plataformaRoutes        from "./controllers/plataformaRoutes.js";
+import tiendasRoutes           from "./controllers/tiendasRoutes.js";
 import cron                    from "node-cron";
 import { runBackup }           from "./services/backupService.js";
 import { runRecommendationBatch } from "./services/productRecommendationService.js";
@@ -90,6 +92,8 @@ app.use("/api/backup",             backupRoutes);
 app.use("/api/recordatorios",      recordatoriosRoutes);
 app.use("/api/whatsapp",           whatsappRoutes);
 app.use("/api/products/:productId/variants", productVariantsRoutes);
+app.use("/api/plataforma",         plataformaRoutes);
+app.use("/api/tiendas",            tiendasRoutes);
 
 // Server
 app.listen(PORT, "0.0.0.0", () => {

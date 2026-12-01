@@ -7,7 +7,7 @@ import XLSX from "xlsx";
 // ── Caché de config de precios por negocio (60s) ─────────────────────────────
 const _configCache = new Map(); // negocio_id → { config, ts }
 
-async function getPriceConfig(negocioId) {
+export async function getPriceConfig(negocioId) {
   const now    = Date.now();
   const cached = _configCache.get(negocioId);
   if (cached && now - cached.ts < 60_000) return cached.config;
@@ -28,7 +28,7 @@ export function invalidatePriceConfigCache(negocioId) {
 // Construye el array de precios calculados desde costo_usd.
 // overrides: objeto con pct_1..pct_5 opcionales (null = usar global)
 // config puede incluir round_precio_N (1, 10, 100, 1000) para redondeo hacia arriba.
-function buildComputedPrices(costo_usd, config, overrides = null) {
+export function buildComputedPrices(costo_usd, config, overrides = null) {
   if (!costo_usd || !config) return [];
   const cotizacion = Number(config.cotizacion_dolar || 0);
   const costoUsd   = Number(costo_usd);
@@ -59,7 +59,7 @@ function buildComputedPrices(costo_usd, config, overrides = null) {
   });
 }
 
-function extractOverrides(product) {
+export function extractOverrides(product) {
   if (product.ovr_pct_1 == null && product.ovr_pct_2 == null &&
       product.ovr_pct_3 == null && product.ovr_pct_4 == null &&
       product.ovr_pct_5 == null) return null;

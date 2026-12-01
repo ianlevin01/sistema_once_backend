@@ -3,18 +3,29 @@ import WebOrderRepository from "../repositories/webOrderRepository.js";
 import ComprobanteService from "./comprobanteService.js";
 import { sendOrderPreparationEmail, sendOrderReceivedEmail } from "./emailService.js";
 import { importShipping } from "./correoArgentinoService.js";
+import TiendaRepository from "../repositories/tiendaRepository.js";
+import { preciosDeItems } from "./tiendaPricing.js";
+import { SITIOS_ESTATICOS } from "./sitios.js";
 
-// Webs desde las que pueden llegar pedidos además de la tienda principal (que queda en NULL).
-// Este endpoint es público: solo se guardan valores de esta lista, cualquier otro se ignora.
-const SITIOS_PERMITIDOS = ["masxmenos"];
-const sitioPermitido = (v) => {
-  const s = String(v || "").trim().toLowerCase();
-  return SITIOS_PERMITIDOS.includes(s) ? s : null;
-};
 
 export default class WebOrderService {
   repo        = new WebOrderRepository();
   comproSvc   = new ComprobanteService();
+  tiendas     = new TiendaRepository();
+
+  // Webs desde las que pueden llegar pedidos además de la tienda principal (que queda en NULL).
+  // Este endpoint es público: solo se guardan sitios conocidos (los de sitios.js y las tiendas de la plataforma); cualquier otro valor se ignora.
+  // Una tienda que existe pero no está publicada (o está suspendida) no recibe pedidos.
+  async resolverSitio(valor) {
+    const s = String(valor || "").trim().toLowerCase();
+    if (!s) return { sitio: null, tienda: null };
+    if (SITIOS_ESTATICOS.includes(s)) return { sitio: s, tienda: null };
+    // 42P01 = la tabla `tiendas` todavía no existe (backend desplegado antes de correr la migración): se trata como sitio desconocido
+    const tienda = await this.tiendas.findBySlug(s).catch((e) => { if (e.code === "42P01") return null; throw e; });
+    if (!tienda) return { sitio: null, tienda: null };
+    if (!tienda.published || tienda.suspended) throw new Error("Esta tienda no está disponible por el momento");
+    return { sitio: s, tienda };
+  }
 
   getAll(filters)     { return this.repo.getAll(filters); }
   getById(id)         { return this.repo.getById(id); }
@@ -132,6 +143,12 @@ export default class WebOrderService {
   // CREATE
   // ─────────────────────────────────────────────────────────────────────────
   async create(data) {
+    // Si el pedido viene de una tienda de la plataforma, el precio de cada producto lo calcula el servidor con el porcentaje
+    // de esa tienda y se ignora el que manda el navegador: así lo que queda en el sistema es el precio al que realmente se vendió.
+    const { sitio, tienda } = await this.resolverSitio(data.sitio_origen);
+    let items = data.items || [];
+    if (tienda) items = await preciosDeItems(items, tienda);
+
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -153,7 +170,7 @@ export default class WebOrderService {
         customerId = customer.id;
       }
 
-      const total = (data.items || []).reduce(
+      const total = items.reduce(
         (acc, i) => acc + (i.unit_price || 0) * i.quantity, 0
       );
 
@@ -165,11 +182,11 @@ export default class WebOrderService {
         observaciones:  data.observaciones,
         total,
         color:          data.color,
-        negocio_id:     data.negocio_id || null,
-        sitio_origen:   sitioPermitido(data.sitio_origen),
+        negocio_id:     tienda ? tienda.negocio_id : (data.negocio_id || null),
+        sitio_origen:   sitio,
       }, client);
 
-      await this.repo.replaceItems(order.id, data.items || [], client);
+      await this.repo.replaceItems(order.id, items, client);
 
       // Guardar datos de envío si corresponde
       if (data.shipping && data.shipping.type !== "local") {

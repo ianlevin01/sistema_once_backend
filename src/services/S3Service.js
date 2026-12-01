@@ -48,6 +48,25 @@ const BUCKET = "onces3";
     }));
   }
 
+  // Guarda un archivo con la clave exacta y el cache que se le pida (se usa para el logo y el banner de las tiendas)
+  async putObject({ key, body, contentType, cacheControl }) {
+    const s3 = new S3Client({
+      region: "sa-east-1",
+      credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY,
+        secretAccessKey: process.env.AWS_SECRET_KEY
+      }
+    });
+    await s3.send(new PutObjectCommand({
+      Bucket: "onces3",
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+      ...(cacheControl ? { CacheControl: cacheControl } : {}),
+    }));
+    return key;
+  }
+
   getPublicUrl(key) {
     return `https://${process.env.CLOUDFRONT_DOMAIN}/${key}`;
   }
