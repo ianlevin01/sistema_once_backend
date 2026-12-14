@@ -47,6 +47,7 @@ export default class OrderRepository {
                 'product_id',  oi.product_id,
                 'product_name',p.name,
                 'product_code',p.code,
+                'qxb',         p.qxb,
                 'quantity',    oi.quantity,
                 'unit_price',  oi.unit_price,
                 'cost',        oi.cost
