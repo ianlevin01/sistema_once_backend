@@ -9,8 +9,16 @@ function getTransporter() {
   });
 }
 
-function getFrom() {
-  return `"Oncepuntos" <${process.env.SMTP_FROM || process.env.SMTP_USER || 'noreply@oncepuntos.com'}>`;
+// Los mails de pedidos llevan los datos del negocio al que se le hizo el pedido (tabla `negocios`: ver negocioInfo.js).
+// Sin esos datos (o para Oncepuntos, que no tiene más que el nombre) quedan como siempre.
+const NOMBRE_POR_DEFECTO = 'Oncepuntos';
+const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const nombreNegocio = (negocio) => String(negocio?.name || '').trim() || NOMBRE_POR_DEFECTO;
+
+function getFrom(negocio) {
+  // El nombre del remitente no puede romper el encabezado del mail
+  const nombre = nombreNegocio(negocio).replace(/["<>\r\n]/g, '').trim() || NOMBRE_POR_DEFECTO;
+  return `"${nombre}" <${process.env.SMTP_FROM || process.env.SMTP_USER || 'noreply@oncepuntos.com'}>`;
 }
 
 function itemsTable(items) {
@@ -32,20 +40,28 @@ function itemsTable(items) {
     </table>`;
 }
 
-function shell(bodyHtml) {
+function shell(bodyHtml, negocio) {
+  const nombre = esc(nombreNegocio(negocio));
+  const logo = negocio?.logo_key && process.env.CLOUDFRONT_DOMAIN
+    ? `<img src="https://${process.env.CLOUDFRONT_DOMAIN}/${encodeURI(negocio.logo_key)}" alt="" height="44" style="display:block;margin:0 auto 10px;max-height:44px;">`
+    : '';
+  // Razón social (si es distinta del nombre), CUIT y domicilio del negocio, los que tenga cargados
+  const razon = negocio?.razon_social && String(negocio.razon_social).trim().toLowerCase() !== nombreNegocio(negocio).toLowerCase() ? negocio.razon_social : null;
+  const datos = [razon, negocio?.cuit ? `CUIT ${negocio.cuit}` : null, negocio?.domicilio].filter(Boolean).map(esc).join(' · ');
   return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Oncepuntos</title></head>
+<title>${nombre}</title></head>
 <body style="margin:0;padding:0;background:#f0f4fa;font-family:'Helvetica Neue',Arial,sans-serif;">
 <table width="100%" cellpadding="0" cellspacing="0" style="padding:40px 20px;">
   <tr><td align="center">
     <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 4px 24px rgba(13,27,46,.10);">
       <tr><td style="background:linear-gradient(135deg,#1d4ed8 0%,#0ea5e9 100%);padding:30px 40px;text-align:center;">
-        <h1 style="margin:0;color:#fff;font-size:22px;font-weight:800;letter-spacing:-.5px;">Oncepuntos</h1>
+        ${logo}<h1 style="margin:0;color:#fff;font-size:22px;font-weight:800;letter-spacing:-.5px;">${nombre}</h1>
       </td></tr>
       <tr><td style="padding:36px 40px;">${bodyHtml}</td></tr>
       <tr><td style="background:#f8fafc;border-top:1px solid #e5e7eb;padding:18px 40px;text-align:center;">
-        <p style="margin:0;font-size:12px;color:#9ca3af;">Este correo fue enviado automáticamente — por favor no respondas.</p>
+        <p style="margin:0;font-size:12px;color:#9ca3af;">Este correo fue enviado automáticamente — por favor no respondas.</p>${datos ? `
+        <p style="margin:6px 0 0;font-size:12px;color:#9ca3af;">${datos}</p>` : ''}
       </td></tr>
     </table>
   </td></tr>
@@ -53,9 +69,10 @@ function shell(bodyHtml) {
 </body></html>`;
 }
 
-export async function sendOrderReceivedEmail({ to, customerName, orderId, orderNumber, items, total, observaciones }) {
+export async function sendOrderReceivedEmail({ to, customerName, orderId, orderNumber, items, total, observaciones, negocio }) {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return;
   if (!to) return;
+  const nombre = esc(nombreNegocio(negocio));
   // Número que se ve en el sistema (sección Pedidos Web). Si no hay (negocios sin
   // numeración secuencial), se cae al código corto de siempre para no romper nada.
   const shortId = orderNumber != null ? orderNumber : String(orderId).slice(-6).toUpperCase();
@@ -91,13 +108,13 @@ export async function sendOrderReceivedEmail({ to, customerName, orderId, orderN
       <p style="margin:6px 0 0;font-size:13px;color:#374151;">Revisaremos tu pedido y te enviaremos otro correo cuando esté listo o tengamos novedades.</p>
     </div>
 
-    <p style="font-size:13px;color:#9ca3af;margin:20px 0 0;text-align:center;">¡Gracias por confiar en <strong style="color:#1d4ed8;">Oncepuntos</strong>! 🛍️</p>
-  `);
+    <p style="font-size:13px;color:#9ca3af;margin:20px 0 0;text-align:center;">¡Gracias por confiar en <strong style="color:#1d4ed8;">${nombre}</strong>! 🛍️</p>
+  `, negocio);
   try {
     await getTransporter().sendMail({
-      from: getFrom(),
+      from: getFrom(negocio),
       to,
-      subject: `✅ Tu pedido #${shortId} fue recibido — Oncepuntos`,
+      subject: `✅ Tu pedido #${shortId} fue recibido — ${nombreNegocio(negocio)}`,
       html,
     });
   } catch (err) {
@@ -105,8 +122,9 @@ export async function sendOrderReceivedEmail({ to, customerName, orderId, orderN
   }
 }
 
-export async function sendOrderPreparationEmail({ to, customerName, orderId, orderNumber, items, total }) {
+export async function sendOrderPreparationEmail({ to, customerName, orderId, orderNumber, items, total, negocio }) {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return;
+  const nombre = esc(nombreNegocio(negocio));
   const shortId = orderNumber != null ? orderNumber : String(orderId).slice(-6).toUpperCase();
   const html = shell(`
     <div style="background:#f0fdf4;border:1.5px solid #86efac;border-radius:10px;padding:18px 20px;margin-bottom:24px;">
@@ -117,13 +135,13 @@ export async function sendOrderPreparationEmail({ to, customerName, orderId, ord
     <p style="font-size:15px;color:#374151;margin:0 0 20px;">Tu pedido fue recibido y ya está siendo preparado. Pronto te contactaremos para coordinar la entrega.</p>
     ${itemsTable(items)}
     ${total ? `<p style="text-align:right;font-size:16px;font-weight:700;color:#1d4ed8;margin:0 0 24px;">Total: $${Number(total).toLocaleString('es-AR')}</p>` : ''}
-    <p style="font-size:14px;color:#6b7280;margin:0;">¡Gracias por tu compra en Oncepuntos!</p>
-  `);
+    <p style="font-size:14px;color:#6b7280;margin:0;">¡Gracias por tu compra en ${nombre}!</p>
+  `, negocio);
   try {
     await getTransporter().sendMail({
-      from: getFrom(),
+      from: getFrom(negocio),
       to,
-      subject: `🔧 Tu pedido #${shortId} está en preparación — Oncepuntos`,
+      subject: `🔧 Tu pedido #${shortId} está en preparación — ${nombreNegocio(negocio)}`,
       html,
     });
   } catch (err) {
@@ -131,8 +149,9 @@ export async function sendOrderPreparationEmail({ to, customerName, orderId, ord
   }
 }
 
-export async function sendOrderCompletedEmail({ to, customerName, orderId, orderNumber, items, total }) {
+export async function sendOrderCompletedEmail({ to, customerName, orderId, orderNumber, items, total, negocio }) {
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return;
+  const nombre = esc(nombreNegocio(negocio));
   const shortId = orderNumber != null ? orderNumber : String(orderId).slice(-6).toUpperCase();
   const html = shell(`
     <div style="background:#eff6ff;border:1.5px solid #93c5fd;border-radius:10px;padding:18px 20px;margin-bottom:24px;">
@@ -140,16 +159,16 @@ export async function sendOrderCompletedEmail({ to, customerName, orderId, order
       <p style="margin:4px 0 0;font-size:13px;color:#6b7280;">Pedido #${shortId}</p>
     </div>
     <p style="font-size:15px;color:#374151;margin:0 0 6px;">Hola <strong>${customerName || 'cliente'}</strong>,</p>
-    <p style="font-size:15px;color:#374151;margin:0 0 20px;">Tu pedido fue procesado y completado exitosamente. ¡Muchas gracias por elegir Oncepuntos!</p>
+    <p style="font-size:15px;color:#374151;margin:0 0 20px;">Tu pedido fue procesado y completado exitosamente. ¡Muchas gracias por elegir ${nombre}!</p>
     ${itemsTable(items)}
     ${total ? `<p style="text-align:right;font-size:16px;font-weight:700;color:#1d4ed8;margin:0 0 24px;">Total: $${Number(total).toLocaleString('es-AR')}</p>` : ''}
     <p style="font-size:14px;color:#6b7280;margin:0;">Esperamos verte de nuevo pronto.</p>
-  `);
+  `, negocio);
   try {
     await getTransporter().sendMail({
-      from: getFrom(),
+      from: getFrom(negocio),
       to,
-      subject: `✅ Tu pedido #${shortId} fue completado — Oncepuntos`,
+      subject: `✅ Tu pedido #${shortId} fue completado — ${nombreNegocio(negocio)}`,
       html,
     });
   } catch (err) {

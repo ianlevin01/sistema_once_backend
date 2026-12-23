@@ -1,5 +1,6 @@
 import pool from "../database/db.js";
 import { sendOrderCompletedEmail } from "./emailService.js";
+import { getNegocioMail } from "./negocioInfo.js";
 import OrderRepository from "../repositories/orderRepository.js";
 import OrderItemRepository from "../repositories/orderItemRepository.js";
 import PaymentRepository from "../repositories/paymentRepository.js";
@@ -249,7 +250,7 @@ export default class ComprobanteService {
           const woRes = await client.query(
             `SELECT COALESCE(c.email, w.customer_email) AS email,
                     COALESCE(c.name,  w.customer_name)  AS name,
-                    w.total, w.id, w.numero
+                    w.total, w.id, w.numero, w.negocio_id
              FROM web_orders w
              LEFT JOIN customers c ON c.id = w.customer_id
              WHERE w.id = $1`,
@@ -466,13 +467,14 @@ export default class ComprobanteService {
       await client.query("COMMIT");
 
       if (_completionEmail?.email) {
-        sendOrderCompletedEmail({
+        getNegocioMail(_completionEmail.negocio_id).then((negocio) => sendOrderCompletedEmail({
           to:           _completionEmail.email,
           customerName: _completionEmail.name,
           orderId:      _completionEmail.id,
           orderNumber:  _completionEmail.numero,
           total:        _completionEmail.total,
-        }).catch(() => {});
+          negocio,
+        })).catch(() => {});
       }
 
       return orderRow;

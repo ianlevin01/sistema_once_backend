@@ -72,4 +72,9 @@ router.patch("/tienda", requireOwner, handle(async (req, res) => res.json(await 
 router.get("/pedidos", requireOwner, handle(async (req, res) => res.json(await svc.orders(req.owner.id, { limit: req.query.limit }))));
 router.get("/estadisticas", requireOwner, handle(async (req, res) => res.json(await svc.stats(req.owner.id, req.query.days))));
 
+// Un pedido nuevo de la tienda queda "pendiente" y NO llega al sistema interno hasta que el dueño lo acepta.
+// Modificar (cantidades / quitar productos, con { items: [{ productId, quantity }] }) lo deja pendiente; aceptar lo envía al sistema y manda los mails.
+router.patch("/pedidos/:id", requireOwner, handle(async (req, res) => res.json(await svc.editOrder(req.owner.id, req.params.id, req.body || {}))));
+router.post("/pedidos/:id/aceptar", requireOwner, handle(async (req, res) => res.json(await svc.acceptOrder(req.owner.id, req.params.id, req.body || {}))));
+
 export default router;

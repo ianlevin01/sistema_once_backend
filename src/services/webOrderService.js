@@ -3,7 +3,9 @@ import WebOrderRepository from "../repositories/webOrderRepository.js";
 import ComprobanteService from "./comprobanteService.js";
 import { sendOrderPreparationEmail, sendOrderReceivedEmail } from "./emailService.js";
 import { importShipping } from "./correoArgentinoService.js";
+import { getNegocioMail } from "./negocioInfo.js";
 import TiendaRepository from "../repositories/tiendaRepository.js";
+import TiendaPedidoRepository from "../repositories/tiendaPedidoRepository.js";
 import { preciosDeItems } from "./tiendaPricing.js";
 import { SITIOS_ESTATICOS } from "./sitios.js";
 
@@ -12,6 +14,7 @@ export default class WebOrderService {
   repo        = new WebOrderRepository();
   comproSvc   = new ComprobanteService();
   tiendas     = new TiendaRepository();
+  pendientes  = new TiendaPedidoRepository();
 
   // Webs desde las que pueden llegar pedidos además de la tienda principal (que queda en NULL).
   // Este endpoint es público: solo se guardan sitios conocidos (los de sitios.js y las tiendas de la plataforma); cualquier otro valor se ignora.
@@ -76,14 +79,16 @@ export default class WebOrderService {
           const emailTo   = webOrder.customer_email;
           const emailName = webOrder.customer_name;
           if (emailTo) {
-            sendOrderPreparationEmail({
+            // El mail lleva los datos del negocio del pedido (no siempre es Oncepuntos)
+            getNegocioMail(webOrder.negocio_id).then((negocio) => sendOrderPreparationEmail({
               to:           emailTo,
               customerName: emailName,
               orderId:      id,
               orderNumber:  webOrder.numero,
               items:        webOrder.items,
               total:        webOrder.total,
-            }).catch(() => {});
+              negocio,
+            })).catch(() => {});
           }
 
           // Importar envío a Correo Argentino si hay datos de shipping
@@ -142,12 +147,14 @@ export default class WebOrderService {
   // ─────────────────────────────────────────────────────────────────────────
   // CREATE
   // ─────────────────────────────────────────────────────────────────────────
-  async create(data) {
+  // opts.tienda: el vendedor ya aceptó este pedido de su tienda; se registra tal cual (los precios ya están fijados) y los mails
+  // los manda quien lo aceptó. Sin opts, un pedido de una tienda NO entra al sistema: queda pendiente hasta que el vendedor lo acepte.
+  async create(data, opts = {}) {
     // Si el pedido viene de una tienda de la plataforma, el precio de cada producto lo calcula el servidor con el porcentaje
     // de esa tienda y se ignora el que manda el navegador: así lo que queda en el sistema es el precio al que realmente se vendió.
-    const { sitio, tienda } = await this.resolverSitio(data.sitio_origen);
-    let items = data.items || [];
-    if (tienda) items = await preciosDeItems(items, tienda);
+    const { sitio, tienda } = opts.tienda ? { sitio: opts.tienda.slug, tienda: opts.tienda } : await this.resolverSitio(data.sitio_origen);
+    const items = data.items || [];
+    if (tienda && !opts.tienda) return this.crearPendienteDeTienda(data, await preciosDeItems(items, tienda), tienda);
 
     const client = await pool.connect();
     try {
@@ -219,8 +226,9 @@ export default class WebOrderService {
       const full = await this.repo.getById(order.id);
 
       const email = full.customer_email;
-      if (email) {
-        sendOrderReceivedEmail({
+      // Los pedidos de una tienda avisan (a Oncepuntos, al cliente y al vendedor) cuando el vendedor los acepta, no antes
+      if (email && !tienda) {
+        getNegocioMail(full.negocio_id).then((negocio) => sendOrderReceivedEmail({
           to:           email,
           customerName: full.customer_name,
           orderId:      full.id,
@@ -228,7 +236,8 @@ export default class WebOrderService {
           items:        full.items || [],
           total:        full.total,
           observaciones: full.observaciones,
-        }).catch(() => {});
+          negocio,
+        })).catch(() => {});
       }
 
       return full;
@@ -239,6 +248,45 @@ export default class WebOrderService {
     } finally {
       client.release();
     }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // PEDIDO DE UNA TIENDA DE LA PLATAFORMA
+  // Queda pendiente (tabla tienda_pedidos) con los precios que fijó el servidor. No se crea ningún pedido web, ni el cliente, ni
+  // se manda ningún mail: todo eso ocurre cuando el vendedor lo acepta (TiendaService.acceptOrder → create con opts.tienda).
+  // ─────────────────────────────────────────────────────────────────────────
+  async crearPendienteDeTienda(data, items, tienda) {
+    if (!data.customer_id && !data.customer_name) throw new Error("Se requiere nombre del cliente");
+
+    // Un mismo producto repetido se junta en una sola línea (así cada línea se identifica por su producto)
+    const lineas = new Map();
+    for (const i of items) {
+      const prev = lineas.get(i.product_id);
+      if (prev) prev.quantity += Number(i.quantity);
+      else lineas.set(i.product_id, { product_id: i.product_id, code: i.code || null, name: i.name, quantity: Number(i.quantity), unit_price: Number(i.unit_price) });
+    }
+    const lista = [...lineas.values()];
+    if (lista.some((l) => !Number.isInteger(l.quantity) || l.quantity < 1)) throw new Error("Las cantidades del pedido no son válidas");
+    const total = Math.round(lista.reduce((acc, l) => acc + l.unit_price * l.quantity, 0) * 100) / 100;
+
+    const s = data.shipping;
+    const row = await this.pendientes.insert({
+      tiendaId:         tienda.id,
+      customerId:       data.customer_id || null,
+      customerName:     data.customer_name || null,
+      customerEmail:    data.customer_email || null,
+      customerPhone:    data.customer_phone || null,
+      customerLocality: data.customer_locality || null,
+      observaciones:    data.observaciones,
+      items:            lista,
+      shipping:         s && s.type !== "local" ? s : null,
+      total,
+    });
+    return {
+      id: row.id, numero: null, estado: row.estado, sitio_origen: tienda.slug, negocio_id: tienda.negocio_id,
+      total: row.total, customer_id: row.customer_id, customer_name: row.customer_name, items: row.items,
+      created_at: row.created_at,
+    };
   }
 
   // ─────────────────────────────────────────────────────────────────────────

@@ -5,6 +5,9 @@ import sharp from "sharp";
 import pool from "../database/db.js";
 import S3Service from "./S3Service.js";
 import TiendaRepository from "../repositories/tiendaRepository.js";
+import TiendaPedidoRepository from "../repositories/tiendaPedidoRepository.js";
+import WebOrderService from "./webOrderService.js";
+import { notificarPedidoAceptado } from "./tiendaEmailService.js";
 import { getPriceConfig } from "./productService.js";
 import { SITIOS_ESTATICOS } from "./sitios.js";
 import { PRICE_TYPE_TIENDA } from "./tiendaPricing.js";
@@ -96,8 +99,33 @@ const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const IMAGE_LIMITS = { logo: { width: 800, height: 800 }, banner: { width: 2048, height: 1024 } };
 const isDataUrl = (v) => typeof v === "string" && v.startsWith("data:");
 
+// ── Pedidos pendientes: modificar y aceptar ────────────────────────────────────
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_QTY = 9999;
+
+// Aplica lo que pidió el vendedor a las líneas del pedido: [{ productId, quantity }]. Lo que no se nombra queda igual;
+// cantidad 0 quita la línea. Los precios no se tocan: son los que fijó el servidor con el porcentaje de la tienda.
+function aplicarCambios(lineas, cambios) {
+  if (!Array.isArray(cambios) || !cambios.length) throw new ApiError(400, "No hay cambios para guardar.", "bad_items");
+  const porProducto = new Map(lineas.map((l) => [l.product_id, { ...l }]));
+  for (const c of cambios) {
+    const linea = porProducto.get(c?.productId);
+    if (!linea) throw new ApiError(400, "Ese producto no forma parte del pedido.", "bad_items");
+    const q = Number(c.quantity);
+    if (!Number.isInteger(q) || q < 0 || q > MAX_QTY) throw new ApiError(400, `Las cantidades tienen que ser números enteros entre 0 y ${MAX_QTY}.`, "bad_qty");
+    if (q === 0) porProducto.delete(linea.product_id);
+    else linea.quantity = q;
+  }
+  const nuevas = [...porProducto.values()];
+  if (!nuevas.length) throw new ApiError(400, "El pedido tiene que quedar con al menos un producto.", "empty_order");
+  return nuevas;
+}
+const totalDe = (lineas) => Math.round(lineas.reduce((acc, l) => acc + Number(l.unit_price) * Number(l.quantity), 0) * 100) / 100;
+
 export default class TiendaService {
   repo = new TiendaRepository();
+  pedidos = new TiendaPedidoRepository();
+  webOrders = new WebOrderService();
   s3 = new S3Service();
 
   // ── Presentación ─────────────────────────────────────────────────────────────
@@ -380,9 +408,89 @@ export default class TiendaService {
     };
   }
 
+  // Lo que ve el dueño en su panel. status: "pendiente" (espera que lo acepte; todavía no está en el sistema),
+  // "nuevo" (aceptado, ya está en el sistema) o "reservado" (el equipo lo confirmó y lo prepara).
+  presentPanelOrder(o) {
+    return {
+      id: o.id,
+      numero: o.numero ?? null,
+      createdAt: o.created_at,
+      customerName: o.customer_name,
+      customerPhone: o.customer_phone,
+      city: o.city,
+      observaciones: o.observaciones || "",
+      items: (o.items || [])
+        .map((i) => ({ productId: i.product_id, name: i.name, qty: Number(i.quantity), price: Number(i.unit_price) }))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name))),
+      total: Number(o.total),
+      status: o.estado === "pendiente" ? "pendiente" : o.reservado ? "reservado" : "nuevo",
+    };
+  }
+
   async orders(ownerId, { limit } = {}) {
     const t = await this.requireTienda(ownerId);
-    return (await this.repo.listOrders(t.slug, t.negocio_id, { limit })).map((o) => this.presentOrder(o));
+    return (await this.pedidos.listForPanel(t, { limit })).map((o) => this.presentPanelOrder(o));
+  }
+
+  // Un pedido de la tienda que todavía espera al vendedor (404 si no existe o es de otra tienda; 409 si ya fue aceptado)
+  async pendienteDe(tienda, id) {
+    const row = UUID_RE.test(String(id)) ? await this.pedidos.findForTienda(id, tienda.id) : null;
+    if (!row) throw new ApiError(404, "No encontramos ese pedido.", "not_found");
+    if (row.estado !== "pendiente") throw new ApiError(409, "Este pedido ya fue aceptado y ya no se puede modificar.", "already_accepted");
+    return row;
+  }
+
+  // El vendedor cambia cantidades o quita productos de un pedido que todavía no aceptó. Sigue pendiente.
+  async editOrder(ownerId, id, input = {}) {
+    const t = await this.requireTienda(ownerId);
+    const row = await this.pendienteDe(t, id);
+    const items = aplicarCambios(row.items, input.items);
+    if (!(await this.pedidos.setItems(row.id, t.id, items, totalDe(items)))) throw new ApiError(409, "Este pedido ya fue aceptado y ya no se puede modificar.", "already_accepted");
+    return this.presentPanelOrder((await this.pedidos.listForPanel(t, { id: row.id }))[0]);
+  }
+
+  // El vendedor acepta el pedido (opcionalmente con los últimos cambios en input.items): recién ahora llega al sistema interno
+  // como pedido web de la tienda, y salen los mails a Oncepuntos, al cliente y al vendedor.
+  async acceptOrder(ownerId, id, input = {}) {
+    const t = await this.requireTienda(ownerId);
+    const row = await this.pendienteDe(t, id);
+    const items = input.items !== undefined ? aplicarCambios(row.items, input.items) : row.items;
+
+    // Se marca como aceptado ANTES de crear el pedido web: si dos pedidos de aceptación llegan juntos, solo uno sigue
+    const aceptado = await this.pedidos.claim(row.id, t.id, items, totalDe(items));
+    if (!aceptado) throw new ApiError(409, "Este pedido ya fue aceptado.", "already_accepted");
+
+    let web;
+    try {
+      web = await this.webOrders.create({
+        customer_id: aceptado.customer_id,
+        customer_name: aceptado.customer_name,
+        customer_email: aceptado.customer_email,
+        customer_phone: aceptado.customer_phone,
+        customer_locality: aceptado.customer_locality,
+        observaciones: aceptado.observaciones,
+        shipping: aceptado.shipping,
+        negocio_id: t.negocio_id,
+        items: aceptado.items,
+      }, { tienda: t });
+    } catch (err) {
+      // No llegó al sistema: vuelve a pendiente para que el vendedor pueda intentarlo de nuevo
+      await this.pedidos.release(row.id).catch(() => {});
+      console.error("[plataforma] no se pudo crear el pedido web al aceptar", err);
+      throw new ApiError(500, "No pudimos aceptar el pedido. Probá de nuevo en un momento.", "accept_failed");
+    }
+    await this.pedidos.linkWebOrder(row.id, web.id);
+
+    const panel = (await this.pedidos.listForPanel(t, { id: row.id }))[0];
+    const owner = await this.repo.findOwnerById(ownerId);
+    const pedido = this.presentPanelOrder(panel);
+    // Sin esperar: un mail que tarda o falla no puede demorar ni deshacer el pedido ya aceptado
+    notificarPedidoAceptado({
+      tienda: { name: t.name, slug: t.slug, url: `https://${t.slug}.${DOMINIO}`, accent: t.accent },
+      owner: { name: owner.name, email: owner.email },
+      pedido: { ...pedido, customerEmail: panel.customer_email },
+    }).catch((err) => console.error("[plataforma] mails del pedido aceptado:", err.message));
+    return pedido;
   }
 
   async ordersOfTienda(id, { limit } = {}) {
@@ -408,14 +516,18 @@ export default class TiendaService {
     const prevTo = addDays(from, -1);
     const prevFrom = addDays(from, -days);
 
-    const [cur, prev, serie, top, hasOrders, recent] = await Promise.all([
+    // Ventas y pedidos del período cuentan los que ya llegaron al sistema (aceptados); los pendientes se muestran aparte
+    const [cur, prev, serie, top, hasOrdersWeb, hasPendientes, pendientes, recent] = await Promise.all([
       this.repo.kpis(t.slug, t.negocio_id, from, today),
       this.repo.kpis(t.slug, t.negocio_id, prevFrom, prevTo),
       this.repo.dailySeries(t.slug, t.negocio_id, from, today),
       this.repo.topProducts(t.slug, t.negocio_id, from, today),
       this.repo.hasOrders(t.slug, t.negocio_id),
-      this.repo.listOrders(t.slug, t.negocio_id, { limit: 6 }),
+      this.pedidos.hasAny(t.id),
+      this.pedidos.countPendientes(t.id),
+      this.pedidos.listForPanel(t, { limit: 6 }),
     ]);
+    const hasOrders = hasOrdersWeb || hasPendientes;
     const resumen = (k) => ({ orders: k.orders, sales: k.sales, avgTicket: k.orders ? k.sales / k.orders : 0, pending: k.nuevo });
 
     return {
@@ -425,8 +537,9 @@ export default class TiendaService {
       // Mediodía sin zona: se interpreta como ese mismo día en cualquier huso horario
       series: serie.map((s) => ({ date: `${s.day}T12:00:00`, orders: s.orders, sales: s.sales })),
       topProducts: top.map((p) => ({ name: p.name, qty: p.qty, sales: p.sales })),
-      status: { nuevo: cur.nuevo, reservado: cur.reservado },
-      recent: recent.map((o) => this.presentOrder(o)),
+      // pendiente = esperan que el vendedor los acepte (sin importar el período: son los que hay que atender ya)
+      status: { pendiente: pendientes, nuevo: cur.nuevo, reservado: cur.reservado },
+      recent: recent.map((o) => this.presentPanelOrder(o)),
       hasOrders,
     };
   }
