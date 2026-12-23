@@ -230,6 +230,8 @@ export default class ProductService {
 
   async getById(id, negocioId) {
     const product = await this.repo.getById(id);
+    // Un producto de otro negocio (o que no existe) no se devuelve: antes se podía abrir cualquier producto con el negocio_id de otro
+    if (!product || (negocioId && String(product.negocio_id).toLowerCase() !== String(negocioId).toLowerCase())) return null;
     const config  = await getPriceConfig(negocioId);
 
     const costo_usd  = product.costo_usd ? Number(product.costo_usd) : null;
